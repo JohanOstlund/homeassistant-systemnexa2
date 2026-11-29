@@ -7,6 +7,9 @@ from .const import DOMAIN, CONF_HOST, CONF_PORT, CONF_TOKEN, DEFAULT_PORT
 
 _LOGGER = logging.getLogger(__name__)
 
+RECONNECT_MIN = 5    # seconds
+RECONNECT_MAX = 300  # seconds
+
 def normalize_state(raw: dict | None) -> dict:
     """Normalize both HTTP and WS payloads."""
     if not raw:
@@ -63,13 +66,23 @@ class NexaCoordinator(DataUpdateCoordinator[dict]):
             raise UpdateFailed(f"HTTP state error: {e}")
 
     async def ws_loop(self):
+        """Keep the WebSocket open. Reconnects with exponential backoff (5 s -> 5 min).
+
+        Only the first failure after a working connection is logged as a warning; repeated
+        failures are logged at debug level, and a successful reconnect is logged at info.
+        """
         url = f"ws://{self.host}:{self.port}/live"
+        delay = RECONNECT_MIN
+        failures = 0
         while True:
             try:
                 async with self.session.ws_connect(url, heartbeat=30) as ws:
                     self.ws = ws
                     await ws.send_json({"type": "login", "value": self.token or ""})
                     self._ws_connected.set()
+                    if failures:
+                        _LOGGER.info("%s:%s reconnected after %d failed attempts", self.host, self.port, failures)
+                    delay, failures = RECONNECT_MIN, 0
                     try:
                         await self.http_fetch_state()
                         self.async_set_updated_data(self.data)
@@ -81,9 +94,16 @@ class NexaCoordinator(DataUpdateCoordinator[dict]):
                     for t in pending:
                         t.cancel()
             except Exception as e:
-                _LOGGER.warning("WS reconnect in 5s: %s", e)
                 self._ws_connected.clear()
-                await asyncio.sleep(5)
+                failures += 1
+                if failures == 1:
+                    _LOGGER.warning("%s:%s unreachable (%s); retrying with backoff up to %d s",
+                                    self.host, self.port, e, RECONNECT_MAX)
+                else:
+                    _LOGGER.debug("%s:%s still unreachable (attempt %d, next in %d s): %s",
+                                  self.host, self.port, failures, delay, e)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, RECONNECT_MAX)
 
     async def ws_reader(self):
         assert self.ws
