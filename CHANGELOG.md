@@ -7,13 +7,16 @@ och versionering följer [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 ---
 
 ## [Unreleased]
+
+### Planned
+- Power consumption / energimätning (om API stöder det)
+
+---
+## [1.0.2] – 2026-11-29
 ### Fixed
 - WebSocket-återanslutning med exponentiell backoff (5 s → 5 min) i stället för ett nytt försök var 5:e sekund.
   En lampa som är borta loggar nu en varning vid första missen, sedan bara på debug-nivå, och info när den är tillbaka
   (tidigare ≈ 10 000 varningar per dygn och lampa).
-
-### Planned
-- Power consumption / energimätning (om API stöder det)
 
 ---
 ## [1.0.1] – 2025-09-17
